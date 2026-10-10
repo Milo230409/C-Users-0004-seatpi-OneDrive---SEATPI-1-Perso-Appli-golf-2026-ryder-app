@@ -11,7 +11,7 @@ import { loadGroup, upsertEntity, deleteEntity, deleteEntityByDataId, deleteGame
      par défaut, renommables.
    ============================================================ */
 
-const APP_VERSION="v4.04 · organisateur réservé aux membres"; // ← change à chaque mise en prod pour vérifier
+const APP_VERSION="v4.05 · statut membre/invité pilotable par le fondateur"; // ← change à chaque mise en prod pour vérifier
 // Valeurs par défaut EN DUR (toujours présentes, même sur un nouveau téléphone / cache vidé).
 // Modifiables dans Réglages ; ce qui y est saisi remplace ces valeurs.
 const DEFAULT_API_KEY="HZG53L3HRXILJV56FO5NENQQGU";
@@ -27,6 +27,15 @@ const SESSION_TIMEOUT=2*60*60*1000; // 2 heures
 const ADMIN_KEYS=["philippe","phil"];
 function isAdmin(u){ if(!u) return false;
   if(u.admin===true) return true;
+  const a=(u.name||"").trim().toLowerCase(), b=(u.nick||"").trim().toLowerCase();
+  return ADMIN_KEYS.includes(a)||ADMIN_KEYS.includes(b); }
+// FONDATEUR : le compte qui tient le club. Certains pouvoirs ne se délèguent PAS, même à un
+// organisateur — changer le statut membre/invité d'un joueur en fait partie. Même filet de
+// secours que isAdmin : si l'id du fondateur ne correspond pas (fiche recréée, cloud vidé),
+// le prénom prend le relais, sinon plus personne ne pourrait promouvoir qui que ce soit.
+const FOUNDER_ID="seed-1";
+function isFounder(u){ if(!u) return false;
+  if(String(u.id)===FOUNDER_ID) return true;
   const a=(u.name||"").trim().toLowerCase(), b=(u.nick||"").trim().toLowerCase();
   return ADMIN_KEYS.includes(a)||ADMIN_KEYS.includes(b); }
 // Fiche complète pour DEVENIR MEMBRE : prénom, surnom (affiché partout), index et mobile.
@@ -596,7 +605,8 @@ export default function App(){
   return (
     <Ctx.Provider value={{user,setUser,members,setMembers:saveMembers,removeMember,
       games,setGames:saveGames,removeGame,courses,setCourses:saveCourses,
-      cloud,syncing,admin:isAdmin(user),cleanupDuplicates,clearAllGames}}>
+      cloud,syncing,admin:isAdmin(user),founder:isFounder(user),
+      cleanupDuplicates,clearAllGames}}>
     <div style={shell}>
       <style>{GLOBAL_CSS}</style>
       <Header user={user} onLogout={LOGIN_ENABLED?logout:null} setTab={setTab} admin={isAdmin(user)}/>
@@ -994,6 +1004,7 @@ function FaqTab(){
       ["🔢 Le barème exact","👥 2 joueurs — victoire 3 · nul 1 · défaite 0.\n👥 3 joueurs (chouette, 1v1v1…) — un duel gagné vaut 2, et il y a 2 duels à gagner : 1er 4 · 2e 2 · 3e 0.\n👥 4 joueurs en individuel (stableford, skins, stroke) — un duel gagné vaut 1, il y en a 3 : 1er 3 · 2e 2 · 3e 1 · 4e 0.\n👥👥 2 contre 2 — victoire COLLECTIVE : 3 points à CHAQUE équipier · nul 1 · défaite 0.\nPourquoi ces chiffres : battre 2 personnes (4 pts) doit rapporter plus qu'en battre une seule (3 pts) — c'est plus dur."],
       ["⚖️ Qui compte ?","Une confrontation ne rapporte des points que s'il y a AU MOINS 2 membres G&A dedans. Sinon elle se joue normalement, mais elle est ignorée au classement. Une partie non terminée (18 trous non remplis) = 0 point. Une partie de 🧪 TEST ne compte jamais."],
       ["🙋 Devenir membre","Un invité peut demander à rejoindre le club : 👤 Mon compte → « Devenir membre ». Il faut d'abord une fiche complète — prénom, SURNOM (il s'affiche partout), index et mobile ; l'email reste facultatif. L'organisateur voit la demande dans 👤 Joueurs et l'accepte ou la refuse.\n⚠️ L'adhésion n'est PAS rétroactive : les parties déjà jouées restent des parties d'invité, le nouveau membre démarre à zéro et compte à partir de sa partie suivante. Un refus n'empêche pas de redemander plus tard."],
+      ["👑 Membre ou invité : qui décide","Le FONDATEUR du club — et lui seul, même un organisateur ne peut pas — fait passer n'importe quel joueur de invité à membre et inversement, depuis 👤 Joueurs, sans attendre de demande.\nDans les DEUX sens, le changement ne vaut que pour la SUITE : promu, on démarre à zéro et les parties d'invité ne rapportent rien rétroactivement ; rétrogradé, on GARDE les points déjà acquis, rien n'est effacé du classement. Un membre rétrogradé perd aussi ses éventuels droits d'organisateur."],
       ["🧹 Ménage automatique","Un invité qui n'a pas joué depuis UN MOIS est supprimé automatiquement (fiche et cloud). Exception : tant qu'une demande d'adhésion est en attente, il n'est jamais supprimé. Les membres, eux, ne sont jamais purgés."],
       ["🎟️ Les invités","⚠️ Un invité ne marque JAMAIS de point (ni en partie, ni à la Ryder). MAIS il OCCUPE SA PLACE : il joue vraiment le classement de la partie et influence donc les points que prennent les membres.\nExemple, chouette à 3 avec un invité : s'il GAGNE, il ne marque rien, et le membre arrivé 2e prend les 2 points du 2e — pas les 4 du vainqueur. S'il finit dernier, rien ne change pour les membres.\nEt dans le face-à-face (tes confrontations directes), seuls les duels MEMBRE contre MEMBRE sont enregistrés."],
       ["🎯 Les coups rendus (brut / net / différentiel)","Coups rendus = index × (Slope ÷ 113) + (SSS − Par), arrondi. Ils sont distribués sur les trous du plus dur au plus facile, selon l'INDEX DE DIFFICULTÉ de la carte (le SI, de 1 à 18) — au-delà de 18, on repart au trou n°1 pour un 2e coup.\n• BRUT : on compare les coups réels, sans rien retrancher.\n• NET : net = brut − coups rendus. Chacun reçoit son total complet.\n• DIFFÉRENTIEL (à cocher en match play) : on retranche le plus bas du groupe. Le meilleur joue à 0 et les autres reçoivent seulement l'ÉCART.\nD'où l'importance d'un index fidèle et d'un parcours bien renseigné (par, SI, SSS, Slope)."],
@@ -2087,7 +2098,7 @@ function H2HTable({H,members}){
 }
 
 function PlayersTab(){
-  const {members,setMembers,removeMember,admin}=useContext(Ctx);
+  const {members,setMembers,removeMember,admin,founder,user}=useContext(Ctx);
   const upd=(id,k,v)=>setMembers(members.map(m=>m.id===id?{...m,[k]:v}:m));
   const del=m=>{ if(confirm(`Supprimer définitivement ${dispName(m)||"ce joueur"} ? (retiré aussi du cloud)`)) removeMember(m); };
   const add=()=>setMembers([...members,{id:Date.now(),name:"",nick:"",index:20}]);
@@ -2111,10 +2122,23 @@ function PlayersTab(){
     );
   }
   const pending=members.filter(m=>m.memberRequest).sort((a,b)=>a.memberRequest-b.memberRequest);
-  const accepter=m=>{ if(!confirm(`Accepter ${dispName(m)} comme MEMBRE ? Il comptera au classement dès sa PROCHAINE partie (ses parties passées restent des parties d'invité).`)) return;
+  // Changer le statut membre/invité est réservé au FONDATEUR : un organisateur peut tout
+  // le reste, mais pas décider qui fait partie du club.
+  const NOT_FOUNDER="🔒 Seul le fondateur du club peut changer le statut membre / invité d'un joueur.";
+  const promouvoir=(m,{fromRequest}={})=>{
+    if(!founder) return alert(NOT_FOUNDER);
+    if(!confirm(`Passer ${dispName(m)} MEMBRE ?\n\nIl comptera au classement dès sa PROCHAINE partie. Ses parties déjà jouées restent des parties d'invité : il démarre à zéro.`)) return;
     setMembers(members.map(x=>String(x.id)===String(m.id)
       ?{...x,member:true,memberRequest:undefined,memberRefused:undefined,memberSince:Date.now()}:x)); };
-  const refuser=m=>{ if(!confirm(`Refuser la demande de ${dispName(m)} ? Il reste invité et pourra redemander.`)) return;
+  const retrograder=m=>{
+    if(!founder) return alert(NOT_FOUNDER);
+    if(String(m.id)===String(user?.id)) return alert("🔒 Tu ne peux pas te rétrograder toi-même.");
+    if(!confirm(`Repasser ${dispName(m)} INVITÉ ?\n\nIl ne marquera plus de points à partir de sa prochaine partie, mais GARDE les points déjà acquis — rien n'est effacé du classement.${m.admin?"\n\n⚠️ Il perd aussi ses droits d'organisateur.":""}`)) return;
+    setMembers(members.map(x=>String(x.id)===String(m.id)
+      ?{...x,member:false,admin:undefined,memberRequest:undefined,memberSince:undefined}:x)); };
+  const accepter=m=>promouvoir(m,{fromRequest:true});
+  const refuser=m=>{ if(!founder) return alert(NOT_FOUNDER);
+    if(!confirm(`Refuser la demande de ${dispName(m)} ? Il reste invité et pourra redemander.`)) return;
     setMembers(members.map(x=>String(x.id)===String(m.id)
       ?{...x,memberRequest:undefined,memberRefused:Date.now()}:x)); };
   const toggleAdmin=m=>{ const on=m.admin===true;
@@ -2126,7 +2150,11 @@ function PlayersTab(){
     return j<=0?"aujourd'hui":j===1?"hier":`il y a ${j} jours`;};
   return (
     <div>
-      {pending.length>0 && (<>
+      {pending.length>0 && !founder && (
+        <div style={{...card(T.gold),fontSize:12,color:T.dim}}>
+          ⏳ {pending.length} demande{pending.length>1?"s":""} d'adhésion en attente —
+          seul le fondateur du club peut les valider.</div>)}
+      {pending.length>0 && founder && (<>
         <Section>⏳ Demandes d'adhésion ({pending.length})</Section>
         {pending.map(m=>(
           <div key={m.id} style={{...card(T.gold),background:`${T.gold}12`}}>
@@ -2157,12 +2185,21 @@ function PlayersTab(){
             <span style={{fontFamily:"Anton",fontSize:18,color:T.gold,minWidth:0,
               flex:"0 0 auto",maxWidth:120,overflow:"hidden",textOverflow:"ellipsis",
               whiteSpace:"nowrap"}}>{dispName(m)}</span>
+            {/* Statut membre / invité : FONDATEUR uniquement, et jamais sur son propre compte. */}
+            {founder&&String(m.id)!==String(user?.id)&&(isGuestP(m)
+              ?<button onClick={()=>promouvoir(m)} title="Passer ce joueur membre"
+                 style={{...delBtn,marginLeft:"auto",borderColor:T.accent,color:T.accent}}>
+                 ⬆️ Passer membre</button>
+              :<button onClick={()=>retrograder(m)} title="Repasser ce joueur invité"
+                 style={{...delBtn,marginLeft:"auto",borderColor:T.line,color:T.dim}}>
+                 ⬇️ Passer invité</button>)}
             {/* Le droit d'organisateur ne se donne qu'à un MEMBRE : un invité ne marque
                 même pas de points, il n'a pas à pouvoir supprimer des parties. */}
             {!isGuestP(m)&&<button onClick={()=>toggleAdmin(m)} title="Droits d'organisateur"
-              style={{...delBtn,marginLeft:"auto",borderColor:m.admin?T.gold:T.line,
+              style={{...delBtn,marginLeft:founder?0:"auto",borderColor:m.admin?T.gold:T.line,
                 color:m.admin?T.gold:T.dim}}>{m.admin?"⭐ Organisateur":"☆ Organisateur"}</button>}
-            <button onClick={()=>del(m)} style={{...delBtn,marginLeft:isGuestP(m)?"auto":0}}>🗑 Supprimer</button>
+            <button onClick={()=>del(m)} style={{...delBtn,
+              marginLeft:(isGuestP(m)&&!founder)?"auto":0}}>🗑 Supprimer</button>
           </div>
           {isGuestP(m)&&<div style={{fontSize:11,color:T.dim,marginBottom:4}}>
             🎟️ invité — ne marque pas de points au classement</div>}
