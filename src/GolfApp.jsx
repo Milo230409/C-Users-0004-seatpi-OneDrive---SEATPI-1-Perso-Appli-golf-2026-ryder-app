@@ -11,7 +11,7 @@ import { loadGroup, upsertEntity, deleteEntity, deleteEntityByDataId, deleteGame
      par défaut, renommables.
    ============================================================ */
 
-const APP_VERSION="v4.05 · statut membre/invité pilotable par le fondateur"; // ← change à chaque mise en prod pour vérifier
+const APP_VERSION="v4.06 · parcours de Nîmes Vacquerolles"; // ← change à chaque mise en prod pour vérifier
 // Valeurs par défaut EN DUR (toujours présentes, même sur un nouveau téléphone / cache vidé).
 // Modifiables dans Réglages ; ce qui y est saisi remplace ces valeurs.
 const DEFAULT_API_KEY="HZG53L3HRXILJV56FO5NENQQGU";
@@ -4637,6 +4637,16 @@ const SEED_COURSES=[
           {name:"Blanc", cr:71.4,slope:129,par:72,length:5924},
           {name:"Bleu",  cr:66.8,slope:117,par:72,length:5037},
           {name:"Rouge", cr:64.2,slope:112,par:72,length:4520}]},
+  // ---- Nîmes Vacquerolles : carte de score du club. Le bloc SSS/Slopes de la carte
+  //      donne les valeurs MESSIEURS pour blanc et jaune, et les valeurs DAMES pour
+  //      bleu et rouge (SSS plus élevé sur un départ plus court = colonne dames).
+  //      On ne saisit donc que blanc et jaune. ----
+  {id:30,name:"Golf de Nîmes Vacquerolles",country:"France",par:72,
+    si:[11,17,5,15,13,7,3,1,9,8,4,14,18,2,6,16,10,12],
+    pars:[5,4,4,3,5,4,3,4,4,4,5,4,3,4,3,4,5,4],
+    lengths:[502,316,306,133,461,307,157,316,370,361,440,301,144,355,174,325,456,350],length:5774,
+    tees:[{name:"Jaune",cr:71.0,slope:137,par:72,length:5774},
+          {name:"Blanc",cr:73.3,slope:139,par:72,length:6185}]},
 ];
 
 function Section({children}){return <div style={{fontFamily:"'Archivo',sans-serif",
