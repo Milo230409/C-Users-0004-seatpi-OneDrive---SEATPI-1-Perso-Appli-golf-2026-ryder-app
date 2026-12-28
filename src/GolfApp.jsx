@@ -11,7 +11,7 @@ import { loadGroup, upsertEntity, deleteEntity, deleteEntityByDataId, deleteGame
      par défaut, renommables.
    ============================================================ */
 
-const APP_VERSION="v4.08 · index calculé sur les parties jouées"; // ← change à chaque mise en prod pour vérifier
+const APP_VERSION="v4.09 · la croix et le ramassage (R)"; // ← change à chaque mise en prod pour vérifier
 // Valeurs par défaut EN DUR (toujours présentes, même sur un nouveau téléphone / cache vidé).
 // Modifiables dans Réglages ; ce qui y est saisi remplace ces valeurs.
 const DEFAULT_API_KEY="HZG53L3HRXILJV56FO5NENQQGU";
@@ -457,7 +457,7 @@ function buildConfrontations(g){
       else if(fl.size===3){ // chouette : mélange des restants des 2 équipes
         const picks=[A.shift(),B.shift(),A.shift()||B.shift()].filter(Boolean);
         players=picks.map(p=>p.id); }
-      return {id:fl.id,formula,players,scores:{},validated:[],done:false,hcpRelative:g.hcpRelative};
+      return {id:fl.id,formula,players,scores:{},picked:{},validated:[],done:false,hcpRelative:g.hcpRelative};
     });
     // sécurité : si un flight n'a pas son compte, on complète avec les joueurs restants
     const rest=[...A,...B];
@@ -476,7 +476,7 @@ function coupeRoundName(nMatches){return nMatches===1?"Finale":nMatches===2?"Dem
 function drawCoupe(roster,formula,courseId,hcpRel){
   const ids=shuffleArr((roster||[]).map(p=>p.id));const subgames=[];let id=1;
   for(let i=0;i<ids.length;i+=2){const players=i+1<ids.length?[ids[i],ids[i+1]]:[ids[i]];
-    subgames.push({id:id++,formula,players,scores:{},validated:[],done:players.length<2,hcpRelative:hcpRel});}
+    subgames.push({id:id++,formula,players,scores:{},picked:{},validated:[],done:players.length<2,hcpRelative:hcpRel});}
   return [{id:1,name:coupeRoundName(subgames.length),courseId,subgames}];
 }
 // Vainqueur d'un duel 1v1 (id). Bye = le seul joueur. Sinon points du duel, départage net.
@@ -505,7 +505,7 @@ function nextCoupeRound(g,courses){
   if(winners.length<=1) return null; // champion déjà connu
   const subgames=[];let id=1;
   for(let i=0;i<winners.length;i+=2){const players=i+1<winners.length?[winners[i],winners[i+1]]:[winners[i]];
-    subgames.push({id:id++,formula:g.coupeFormula||"matchplay",players,scores:{},validated:[],
+    subgames.push({id:id++,formula:g.coupeFormula||"matchplay",players,scores:{},picked:{},validated:[],
       done:players.length<2,hcpRelative:g.hcpRelative});}
   return [...rounds,{id:rounds.length+1,name:coupeRoundName(subgames.length),courseId:last.courseId,subgames}];
 }
@@ -1144,7 +1144,8 @@ function FaqTab(){
       ["🧹 Ménage automatique","Un invité qui n'a pas joué depuis UN MOIS est supprimé automatiquement (fiche et cloud). Exception : tant qu'une demande d'adhésion est en attente, il n'est jamais supprimé. Les membres, eux, ne sont jamais purgés."],
       ["🎟️ Les invités","⚠️ Un invité ne marque JAMAIS de point (ni en partie, ni à la Ryder). MAIS il OCCUPE SA PLACE : il joue vraiment le classement de la partie et influence donc les points que prennent les membres.\nExemple, chouette à 3 avec un invité : s'il GAGNE, il ne marque rien, et le membre arrivé 2e prend les 2 points du 2e — pas les 4 du vainqueur. S'il finit dernier, rien ne change pour les membres.\nEt dans le face-à-face (tes confrontations directes), seuls les duels MEMBRE contre MEMBRE sont enregistrés."],
       ["📊 L'index calculé (fini les débats de niveau)","L'app MESURE ton niveau à partir de tes parties, au lieu de te croire sur parole. Pour chaque partie terminée elle calcule un différentiel : (113 ÷ slope) × (score ajusté − SSS).\nL'INDEX = la moyenne de tes 8 MEILLEURS différentiels sur tes 20 dernières parties. En dessous de 20 parties, on retient moins de différentiels (5 parties → le meilleur, 9 → les 3 meilleurs, 12 → les 4…) et l'index est marqué PROVISOIRE. En dessous de 5 parties, rien n'est proposé : un nouveau venu reste sur son déclaratif le temps de se faire une carte.\nRien n'est imposé : l'index calculé s'affiche À CÔTÉ de ton index déclaré, à la connexion et à la création d'une partie, avec un bouton « Adopter ». C'est toi qui décides.\nEt la FORME sur les 5 dernières parties indique si tu es en progrès ou en difficulté en ce moment — c'est un indicateur, pas un index."],
-      ["❌ La croix : +4 net maximum","Sur un trou, on ne compte JAMAIS plus de 4 coups au-dessus du par. C'est la croix.\nLe plafond est en NET, et ça tranche le vieux débat : un joueur qui reçoit un coup sur le trou a droit à un coup de plus avant sa croix. Résultat, deux joueurs qui prennent tous les deux leur croix finissent au MÊME niveau net et PARTAGENT le trou. Celui qui a un coup rendu n'est pas avantagé pour avoir abandonné le trou, et c'est bien le but : au-delà de +4, on ramasse et on avance, l'étiquette et le temps de jeu passent devant.\nCe plafond sert au calcul de l'index : une mauvaise journée pèse, mais un seul trou catastrophique ne détruit pas durablement ton niveau mesuré."],
+      ["❌ La croix et le R (ramassé)","On ne joue JAMAIS au-dessus de +4 : soit tu rentres la balle en +4 maximum, soit tu ramasses. À la saisie, le pavé s'arrête à par+4 et propose un bouton R. Un R compte +4, sans coup rendu.\nLA RÈGLE : on compare les scores nets comme d'habitude. MAIS si tout le monde est à la croix (+4 rentré ou ramassé), on ne regarde plus les coups rendus — le trou revient à ceux qui ont RENTRÉ la balle, partagé entre eux ; si personne ne l'a rentrée, trou partagé.\nAutrement dit, un coup rendu ne sert que s'il reste quelqu'un pour faire mieux que la croix. Quand tout le monde a explosé, seul compte d'avoir fini le trou.\nExemples sur un par 4, toi sans coup rendu, lui avec un coup rendu : toi 8 rentré contre lui 8 rentré → PARTAGÉ · toi 8 rentré contre lui R → TU GAGNES · toi 7 contre lui 8 rentré → PARTAGÉ (son net vaut 7) · tous les deux R → PARTAGÉ.\nLes parties enregistrées avant cette règle ne changent pas."],
+      ["❌ Ancienne note sur la croix","Sur un trou, on ne compte JAMAIS plus de 4 coups au-dessus du par. C'est la croix.\nLe plafond est en NET, et ça tranche le vieux débat : un joueur qui reçoit un coup sur le trou a droit à un coup de plus avant sa croix. Résultat, deux joueurs qui prennent tous les deux leur croix finissent au MÊME niveau net et PARTAGENT le trou. Celui qui a un coup rendu n'est pas avantagé pour avoir abandonné le trou, et c'est bien le but : au-delà de +4, on ramasse et on avance, l'étiquette et le temps de jeu passent devant.\nCe plafond sert au calcul de l'index : une mauvaise journée pèse, mais un seul trou catastrophique ne détruit pas durablement ton niveau mesuré."],
       ["🎯 Les coups rendus (brut / net / différentiel)","Coups rendus = index × (Slope ÷ 113) + (SSS − Par), arrondi. Ils sont distribués sur les trous du plus dur au plus facile, selon l'INDEX DE DIFFICULTÉ de la carte (le SI, de 1 à 18) — au-delà de 18, on repart au trou n°1 pour un 2e coup.\n• BRUT : on compare les coups réels, sans rien retrancher.\n• NET : net = brut − coups rendus. Chacun reçoit son total complet.\n• DIFFÉRENTIEL (à cocher en match play) : on retranche le plus bas du groupe. Le meilleur joue à 0 et les autres reçoivent seulement l'ÉCART.\nD'où l'importance d'un index fidèle et d'un parcours bien renseigné (par, SI, SSS, Slope)."],
       ["📊 Cumulé vs Moyenne","Deux classements : CUMULÉ (le total — plus tu joues/gagnes, plus tu montes) et MOYENNE par partie (pour comparer ceux qui jouent beaucoup et ceux qui jouent peu). À savoir : le bonus trophée d'une Ryder (le +5) compte au CUMULÉ mais PAS dans la moyenne — une Ryder y vaut 3 pour un gagnant, comme une victoire normale."],
       ["🔎 Détail des points","Tape un joueur dans le classement (« 🔎 Détail des points ») pour voir, partie par partie, d'où viennent ses points. Tu y trouves aussi tes confrontations directes."],
@@ -1519,7 +1520,7 @@ function NewGame({setTab}){
       const evTeams=container?container.teamNames:null;
       if(n<=4){
         const ids=rosterF.map(p=>p.id);
-        const subgames=[{id:1,formula,players:ids,scores:{},validated:[],done:false,hcpRelative}];
+        const subgames=[{id:1,formula,players:ids,scores:{},picked:{},validated:[],done:false,hcpRelative}];
         const game={id:Date.now(),name:finalName(),type,courseId,mode,roster:rosterF,subgames,test:isTest,
           eventId,hcpRelative,teamNames:evTeams||(team2v2?["Équipe 1","Équipe 2"]:null),done:false,created:Date.now()};
         setGames([game,...games]);setTab("history");return;
@@ -1541,7 +1542,7 @@ function NewGame({setTab}){
       (r.split||autoSplit(n)).forEach(grp=>{const gp=pool.splice(0,grp.size);
         const ids=gp.map(p=>p.id);
         subgames.push({id:i++,formula:grp.formula,players:ids,
-          scores:{},validated:[],done:false,hcpRelative});});
+          scores:{},picked:{},validated:[],done:false,hcpRelative});});
       return {id:ri+1,courseId:r.courseId,courseName:c?.name||"Parcours",
         subgames,done:false};
     });
@@ -2872,7 +2873,7 @@ function ReconfigPanel({g,save}){
     if(bad>=0) return alert(`La partie ${bad+1} doit compter ${sizes[bad]} joueurs (actuellement ${cnt(bad)}).`);
     const subgames=sizes.map((sz,gi)=>({id:gi+1,formula:formulas[gi]||defaultFormula(sz),
       players:roster.filter(p=>flightOfP(p.id)===gi).map(p=>p.id),
-      scores:{},validated:[],done:false,hcpRelative:g.hcpRelative}));
+      scores:{},picked:{},validated:[],done:false,hcpRelative:g.hcpRelative}));
     save({...g,subgames,teamNames:null}); setOpenP(false);
   };
   const n=roster.length;
@@ -3068,6 +3069,17 @@ function GameDetail({g,members,courses,games,setGames,back,openGame}){
     if(r.id!==rid) return r;return {...r,subgames:r.subgames.map(sg=>{
       if(sg.id!==sgId) return sg;const sc={...sg.scores};sc[pid]={...(sc[pid]||{})};
       sc[pid][hole]=v===""?undefined:Math.max(1,+v);return {...sg,scores:sc};})};})});
+  // RAMASSAGE : on mémorise le R ET on écrit le score plafonné (par+4), sinon la partie
+  // ne serait jamais « complète » et ne compterait pas au classement.
+  const setPickedSimple=(sgId,pid,hole,on)=>save({...g,subgames:g.subgames.map(sg=>{
+    if(sg.id!==sgId) return sg;const pk={...(sg.picked||{})};pk[pid]={...(pk[pid]||{})};
+    if(on) pk[pid][hole]=true; else delete pk[pid][hole];
+    return {...sg,picked:pk};})});
+  const setPickedRound=(rid,sgId,pid,hole,on)=>save({...g,rounds:g.rounds.map(r=>{
+    if(r.id!==rid) return r;return {...r,subgames:r.subgames.map(sg=>{
+      if(sg.id!==sgId) return sg;const pk={...(sg.picked||{})};pk[pid]={...(pk[pid]||{})};
+      if(on) pk[pid][hole]=true; else delete pk[pid][hole];
+      return {...sg,picked:pk};})};})});
   // validation d'un trou (toggle) → met à jour sg.validated
   const toggleHoleSimple=(sgId,hole)=>save({...g,subgames:g.subgames.map(sg=>{
     if(sg.id!==sgId) return sg;const v=sg.validated||[];
@@ -3140,6 +3152,7 @@ function GameDetail({g,members,courses,games,setGames,back,openGame}){
         const renderScoring=(m)=>{const {sg,rid,rc}=m;
           const setF = rid!=null ? v=>setSubFormula(rid,sg.id,v) : v=>setSubFormulaSimple(sg.id,v);
           const setSc = rid!=null ? (sid,pid,h,v)=>setScoreRound(rid,sid,pid,h,v) : setScoreSimple;
+          const setPk = rid!=null ? (sid,pid,h,on)=>setPickedRound(rid,sid,pid,h,on) : setPickedSimple;
           const valH = rid!=null ? (sid,h)=>toggleHoleRound(rid,sid,h) : toggleHoleSimple;
           const setScr = rid!=null ? pid=>setScorerRound(rid,sg.id,pid) : pid=>setScorerSimple(sg.id,pid);
           return (<div key={m.key}>
@@ -3151,7 +3164,7 @@ function GameDetail({g,members,courses,games,setGames,back,openGame}){
             {!g.done&&<ScorerPicker sg={sg} label={null} scorerId={scorerOf(sg)} canEdit={canEditSub(sg)} myId={myId}
               players={sg.players.map(playerById).filter(Boolean)} onPick={setScr} playerById={playerById}/>}
             <SubGame sg={sg} course={rc} mode={g.mode} playerById={playerById}
-              setScore={setSc} validateHole={valH} done={g.done||!canEditSub(sg)}/>
+              setScore={setSc} setPicked={setPk} validateHole={valH} done={g.done||!canEditSub(sg)}/>
           </div>);};
         // bandeau de contrôles (tirage, équipes, reconfig) — niveau « vue d'ensemble »
         const teamsFormed=g.roster.some(p=>p.team===0||p.team===1);
@@ -3532,7 +3545,7 @@ function scoreColor(d){
   const blues=["#4c8dff","#6ba6ff","#94c2ff","#bcd9ff"]; // birdie · eagle · albatros · +
   return blues[Math.min(-d-1,blues.length-1)];
 }
-function SubGame({sg,course,mode,playerById,setScore,validateHole,done}){
+function SubGame({sg,course,mode,playerById,setScore,setPicked,validateHole,done}){
   const ps=sg.players.map(playerById).filter(Boolean);
   const net=mode==="net";
   const result=useMemo(()=>computeSub(sg,ps,course,net),[sg,ps,course,net]);
@@ -3550,8 +3563,16 @@ function SubGame({sg,course,mode,playerById,setScore,validateHole,done}){
   const allScored=h=>ps.every(p=>sg.scores?.[p.id]?.[h]!=null);
   const padPlayer=pad?ps.find(p=>p.id===pad.pid):null;
   const enter=(n)=>{ if(!pad) return; setScore(sg.id,pad.pid,pad.hole,String(n));
+    setPicked&&setPicked(sg.id,pad.pid,pad.hole,false);
     setPad(null); // referme : le pavé se replacera au prochain clic, pile sur la case
   };
+  // RAMASSÉ : score plafonné à par+4 et drapeau R. On ne joue jamais au-dessus de +4.
+  const ramasser=()=>{ if(!pad) return;
+    setScore(sg.id,pad.pid,pad.hole,String(pars[pad.hole]+CROIX_NET));
+    setPicked&&setPicked(sg.id,pad.pid,pad.hole,true);
+    setPad(null);
+  };
+  const aRamasse=(pid,h)=>!!(sg.picked?.[pid]?.[h]);
   const siOf=h=>(course?.si&&course.si.length===18)?course.si[h]:h+1;
 
   // ===== VUE TROU PAR TROU (par défaut) =====
@@ -3602,7 +3623,8 @@ function SubGame({sg,course,mode,playerById,setScore,validateHole,done}){
                   fontFamily:"Anton",cursor:v?"default":"pointer",
                   border:`2px solid ${active?T.accent:val!=null?scoreColor(vsPar):T.line}`,
                   background:active?`${T.accent}22`:"#0c130e",opacity:v?.6:1,
-                  color:val!=null?scoreColor(vsPar):T.text}}>{val??"–"}</button>
+                  color:aRamasse(p.id,h)?T.gold:val!=null?scoreColor(vsPar):T.text}}>
+                {aRamasse(p.id,h)?"R":(val??"–")}</button>
             </div>
           );
         })}
@@ -3624,14 +3646,23 @@ function SubGame({sg,course,mode,playerById,setScore,validateHole,done}){
               <div style={{fontSize:11,color:T.dim,marginBottom:8,textAlign:"center"}}>
                 <b style={{color:T.text}}>{dispName(padPlayer)}</b> · trou {h+1} (par {pars[h]})</div>
               <div style={{display:"grid",gridTemplateColumns:"repeat(5,1fr)",gap:6}}>
-                {[1,2,3,4,5,6,7,8,9].map(n=>{const col=scoreColor(n-pars[h]);
+                {/* on ne peut pas jouer au-dessus de +4 : le pavé s'arrête à par+4 */}
+                {Array.from({length:pars[h]+CROIX_NET},(_,i)=>i+1).map(n=>{
+                  const col=scoreColor(n-pars[h]);
                   return (<button key={n} onClick={()=>enter(n)} style={{padding:"12px 0",
                     borderRadius:10,border:`1.5px solid ${col}55`,background:`${col}1a`,color:col,
                     fontSize:17,fontWeight:800,fontFamily:"Anton",cursor:"pointer"}}>{n}</button>);})}
+                <button onClick={ramasser} title="Ramassé — compte +4, perd le trou face à qui a rentré la balle"
+                  style={{padding:"12px 0",borderRadius:10,border:`1.5px solid ${T.gold}`,
+                    background:`${T.gold}1a`,color:T.gold,fontSize:17,fontWeight:800,
+                    fontFamily:"Anton",cursor:"pointer"}}>R</button>
                 <button onClick={()=>setPad(null)} style={{padding:"12px 0",borderRadius:10,
                   border:`1.5px solid ${T.line}`,background:"transparent",color:T.dim,
                   fontSize:12,fontWeight:800,cursor:"pointer"}}>✕</button>
               </div>
+              <div style={{fontSize:10,color:T.dim,marginTop:8,textAlign:"center",lineHeight:1.4}}>
+                <b style={{color:T.gold}}>R</b> = ramassé, compte +{CROIX_NET}. Si tout le monde
+                est à la croix, celui qui a rentré la balle prend le trou.</div>
             </div>
           </>);
         })()}
@@ -4356,6 +4387,69 @@ function EventBoard({g,courses,playerById}){
   );
 }
 
+/* ============ LA CROIX ET LE RAMASSAGE — règle de la maison ============
+   On ne joue jamais au-dessus de +4 : soit on rentre la balle en +4 maximum, soit on
+   RAMASSE (marqué « R » à la saisie). Un R vaut +4 sec, sans coup rendu.
+
+   LA RÈGLE, en une phrase :
+     on compare les scores NETS comme d'habitude ; MAIS si TOUT LE MONDE est à la croix
+     (+4 rentré ou ramassé), on ne regarde plus les coups rendus — le trou revient à ceux
+     qui ont rentré la balle, partagé entre eux, et si personne ne l'a rentrée il est
+     partagé par tous.
+
+   Autrement dit : un coup rendu ne sert que s'il reste quelqu'un pour faire mieux que la
+   croix. Quand tout le monde a explosé, seul compte d'avoir fini le trou ou pas.
+
+   Mise en œuvre : buildNets renvoie DEUX tableaux par joueur — la valeur nette du trou,
+   et un drapeau « a rentré la balle ». Les comparaisons trou par trou départagent à
+   valeur égale par ce drapeau ; les totaux (Stableford, stroke play) ignorent le drapeau,
+   un R y valant simplement +4.
+   ===================================================================== */
+function buildNets(sg,ps,course,useNet){
+  // AUCUN EFFET RÉTROACTIF : la règle ne s'applique qu'aux parties créées avec le champ
+  // `picked` (même vide). Les parties d'avant gardent exactement leur ancien calcul, y
+  // compris les trous joués au-dessus de +4, qui n'existaient pas encore comme croix.
+  const regleCroix = sg?.picked!=null;
+  const pars=holePars(course);
+  const strokesOf={}; ps.forEach(p=>{
+    const chp=effChp(p,ps,course,sg.hcpRelative);
+    strokesOf[p.id]=strokesPerHole(chp,course.si);});
+  const nets={},rentre={};
+  ps.forEach(p=>{nets[p.id]=new Array(18).fill(null);rentre[p.id]=new Array(18).fill(true);});
+  for(let h=0;h<18;h++){
+    const seuil=pars[h]+CROIX_NET;                       // +4 au-dessus du par
+    const enJeu=ps.filter(p=>sg.scores?.[p.id]?.[h]!=null||ramasse(sg,p.id,h));
+    if(!enJeu.length) continue;
+    const estCroix=p=>ramasse(sg,p.id,h)||(sg.scores?.[p.id]?.[h]>=seuil);
+    const tousCroix=regleCroix&&enJeu.every(estCroix);
+    enJeu.forEach(p=>{
+      if(ramasse(sg,p.id,h)){ nets[p.id][h]=seuil; rentre[p.id][h]=false; return; }
+      const g=sg.scores[p.id][h];
+      // tout le monde à la croix → le handicap ne départage plus
+      nets[p.id][h]=tousCroix?seuil:(useNet?g-(strokesOf[p.id][h]||0):g);
+      rentre[p.id][h]=true;
+    });
+  }
+  // Clé de comparaison : net×2, +1 si la balle n'a pas été rentrée. Les nets étant
+  // entiers, l'ordre est préservé et un « rentré » passe toujours devant un « ramassé »
+  // de même valeur. Du coup toutes les comparaisons trou par trou marchent telles quelles.
+  const cmp={};
+  ps.forEach(p=>{cmp[p.id]=nets[p.id].map((v,h)=>v==null?null:v*2+(rentre[p.id][h]?0:1));});
+  return {nets,rentre,cmp};
+}
+// un joueur a-t-il RAMASSÉ ce trou ? (parties d'avant la règle : jamais)
+function ramasse(sg,playerId,h){ return !!(sg?.picked?.[playerId]?.[h]); }
+// Le meilleur d'un trou : valeur la plus basse ; à égalité, celui qui a RENTRÉ la balle
+// bat celui qui a ramassé. Renvoie la liste des gagnants (plusieurs = trou partagé).
+function bestOnHole(ids,nets,rentre,h){
+  const en=ids.filter(id=>nets[id]?.[h]!=null);
+  if(!en.length) return [];
+  const min=Math.min(...en.map(id=>nets[id][h]));
+  const aMin=en.filter(id=>nets[id][h]===min);
+  const finis=aMin.filter(id=>rentre[id][h]);
+  return finis.length?finis:aMin;
+}
+
 function computeSub(sg,ps,course,net){
   if(!course||!ps.length) return null;
   const holes=(useNet)=>p=>{
@@ -4366,11 +4460,10 @@ function computeSub(sg,ps,course,net){
   const f=sg.formula;
   // Stableford a ses propres variantes brut/net indépendantes du mode partie
   const useNet = f==="stableford_net" ? true : f==="stableford_gross" ? false : net;
-  const holeNet=holes(useNet);
-  const nets={};ps.forEach(p=>nets[p.id]=holeNet(p));
+  const {nets,cmp}=buildNets(sg,ps,course,useNet);
   if(f==="onevonevone"){
     const pts={};ps.forEach(p=>pts[p.id]=0);
-    for(let h=0;h<18;h++){const vals=ps.map(p=>({id:p.id,s:nets[p.id][h]})).filter(x=>x.s!=null);
+    for(let h=0;h<18;h++){const vals=ps.map(p=>({id:p.id,s:cmp[p.id][h]})).filter(x=>x.s!=null);
       if(vals.length<ps.length) continue;
       const min=Math.min(...vals.map(v=>v.s));
       const w=vals.filter(v=>v.s===min);w.forEach(v=>pts[v.id]+=1/w.length);}
@@ -4386,7 +4479,7 @@ function computeSub(sg,ps,course,net){
     // notifié à chaque trou litigieux.
     const pts={};ps.forEach(p=>pts[p.id]=0); let litiges=0;
     for(let h=0;h<18;h++){
-      const trio=ps.map(p=>({id:p.id,s:nets[p.id][h]}));
+      const trio=ps.map(p=>({id:p.id,s:cmp[p.id][h]}));
       if(trio.some(x=>x.s==null)) continue;
       const sorted=[...trio].sort((a,b)=>a.s-b.s);
       const [a,b,c]=sorted; // a meilleur net (plus petit), c le pire
@@ -4409,7 +4502,7 @@ function computeSub(sg,ps,course,net){
   if(f==="matchplay"||f==="matchplay2v2"||f==="fourball"||f==="foursome"||f==="scramble"||f==="chamble"){
     const a=f==="matchplay"?[ps[0]]:ps.slice(0,2);
     const b=f==="matchplay"?[ps[1]]:ps.slice(2,4);
-    const th_=(team,h)=>{const v=team.map(p=>nets[p.id][h]).filter(x=>x!=null);
+    const th_=(team,h)=>{const v=team.map(p=>cmp[p.id][h]).filter(x=>x!=null);
       return v.length?Math.min(...v):null;};
     let win=0,played=0;                 // win>0 = A mène ; played = trous joués
     for(let h=0;h<18;h++){const e=th_(a,h),u=th_(b,h);
@@ -4484,8 +4577,8 @@ function computeSub(sg,ps,course,net){
     const a=ps.slice(0,2),b=ps.slice(2,4);
     let cumA=0,cumB=0;
     for(let h=0;h<18;h++){
-      const an=a.map(p=>nets[p.id][h]).filter(x=>x!=null);
-      const bn=b.map(p=>nets[p.id][h]).filter(x=>x!=null);
+      const an=a.map(p=>cmp[p.id][h]).filter(x=>x!=null);
+      const bn=b.map(p=>cmp[p.id][h]).filter(x=>x!=null);
       if(an.length<2||bn.length<2) continue; // il faut les 2 scores de chaque équipe
       const bestA=Math.min(...an),worstA=Math.max(...an);
       const bestB=Math.min(...bn),worstB=Math.max(...bn);
@@ -4509,7 +4602,7 @@ function computeSub(sg,ps,course,net){
   if(f==="skins"){
     // 18 points en jeu (1 par trou). Trou nul → le point se REPORTE sur le(s) suivant(s).
     const sk={};ps.forEach(p=>sk[p.id]=0);let carry=0;
-    for(let h=0;h<18;h++){const vals=ps.map(p=>({id:p.id,s:nets[p.id][h]})).filter(x=>x.s!=null);
+    for(let h=0;h<18;h++){const vals=ps.map(p=>({id:p.id,s:cmp[p.id][h]})).filter(x=>x.s!=null);
       if(!vals.length){carry++;continue;}
       const min=Math.min(...vals.map(v=>v.s));
       const w=vals.filter(v=>v.s===min);
@@ -4532,12 +4625,7 @@ function computeSub(sg,ps,course,net){
 function playerScores(sg,ps,course,net){
   if(!course||!ps.length||ps.length<2) return {pts:{},h2h:[]};
   const useNet = sg.formula==="stableford_net"?true:sg.formula==="stableford_gross"?false:net;
-  const holeNet=p=>{
-    const chp=effChp(p,ps,course,sg.hcpRelative);
-    const strokes=strokesPerHole(chp,course.si);
-    return Array.from({length:18},(_,i)=>{const g=sg.scores?.[p.id]?.[i];
-      if(g==null) return null;return useNet?g-strokes[i]:g;});};
-  const nets={};ps.forEach(p=>nets[p.id]=holeNet(p));
+  const {nets,cmp:cles}=buildNets(sg,ps,course,useNet);
   const total=p=>nets[p.id].reduce((a,b)=>a+(b||0),0);
   const played=p=>nets[p.id].some(v=>v!=null);
   if(!ps.some(played)) return {pts:{},h2h:[]}; // pas encore de scores
@@ -4567,7 +4655,7 @@ function playerScores(sg,ps,course,net){
   // Formats équipe : 2 vs 2 → victoire collective (3/1/0) par membre
   if(f==="fourball"||f==="foursome"||f==="scramble"||f==="chamble"||f==="matchplay2v2"){
     const a=ps.slice(0,2),b=ps.slice(2,4);
-    const th=(team,h)=>{const v=team.map(p=>nets[p.id][h]).filter(x=>x!=null);
+    const th=(team,h)=>{const v=team.map(p=>cles[p.id][h]).filter(x=>x!=null);
       return v.length?Math.min(...v):null;};
     let w=0;for(let h=0;h<18;h++){const e=th(a,h),u=th(b,h);
       if(e==null||u==null)continue;if(e<u)w++;else if(u<e)w--;}
