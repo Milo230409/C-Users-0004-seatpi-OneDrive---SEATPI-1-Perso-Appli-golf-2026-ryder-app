@@ -11,7 +11,7 @@ import { loadGroup, upsertEntity, deleteEntity, deleteEntityByDataId, deleteGame
      par défaut, renommables.
    ============================================================ */
 
-const APP_VERSION="v4.07 · Stableford : par réel du trou (correctif)"; // ← change à chaque mise en prod pour vérifier
+const APP_VERSION="v4.08 · index calculé sur les parties jouées"; // ← change à chaque mise en prod pour vérifier
 // Valeurs par défaut EN DUR (toujours présentes, même sur un nouveau téléphone / cache vidé).
 // Modifiables dans Réglages ; ce qui y est saisi remplace ces valeurs.
 const DEFAULT_API_KEY="HZG53L3HRXILJV56FO5NENQQGU";
@@ -128,6 +128,91 @@ function teeData(course,teeName){
   if(!course?.tees?.length) return {cr:72,slope:130,par:72};
   return course.tees.find(t=>t.name===teeName)||course.tees[0];
 }
+/* ===================== INDEX CALCULÉ (méthode WHS) =====================
+   Objectif : remplacer le niveau DÉCLARATIF par une mesure, pour couper court aux
+   débats de parking. Rien n'est modifié d'office : l'app PROPOSE, le joueur adopte.
+
+   Pour chaque partie terminée on calcule un DIFFÉRENTIEL :
+       différentiel = (113 / slope) × (score ajusté − SSS)
+   Le score ajusté plafonne chaque trou, sinon un seul trou catastrophique fausse
+   durablement l'index de quelqu'un qui joue bien par ailleurs.
+
+   LE PLAFOND EST EN NET, et c'est ce qui tranche le débat de la « croix » : un joueur
+   qui reçoit un coup sur le trou a droit à un coup de plus avant d'être plafonné. Deux
+   joueurs qui prennent leur croix finissent donc tous les deux au même niveau NET et
+   partagent le trou — celui qui a un coup rendu n'est pas avantagé pour avoir abandonné.
+   Le même plafond de +4 net sert au calcul de l'index : une mauvaise journée pèse, mais
+   un seul trou catastrophique ne détruit pas durablement le niveau mesuré.
+   ==================================================================== */
+// LA CROIX, en NET : jamais plus de +4 net sur un trou. C'est la règle de la maison, et
+// elle sert aussi au calcul de l'index. La règle mondiale plafonne au double bogey net
+// (+2) ; avec +4 les index sortiront un peu plus hauts qu'un index de fédération, mais
+// ils restent parfaitement comparables ENTRE VOUS, ce qui est le but.
+const CROIX_NET=4;
+
+// score d'un trou plafonné à (par + cap + coups rendus sur ce trou)
+function cappedHole(gross,par,strokesOnHole,capNet){
+  if(gross==null) return null;
+  return Math.min(gross, par+capNet+(strokesOnHole||0));
+}
+
+// Différentiel d'une partie pour un joueur. null si la partie ne peut pas compter.
+function scoreDifferential(g,playerId,courses){
+  if(!g||g.test||g.isContainer) return null;
+  const course=courses.find(c=>String(c.id)===String(g.courseId));
+  if(!course) return null;                       // tournoi multi-parcours : ignoré
+  const rp=(g.roster||[]).find(x=>String(x.id)===String(playerId));
+  if(!rp) return null;
+  const subs=(g.subgames||[]).filter(sg=>(sg.players||[]).some(id=>String(id)===String(playerId)));
+  if(!subs.length) return null;
+  const sg=subs[0];
+  const t=teeData(course,rp.tee), pars=holePars(course);
+  const chp=courseHandicap(rp.index,t.slope,t.cr,t.par);
+  const strokes=strokesPerHole(chp,course.si);
+  let brut=0;
+  for(let h=0;h<18;h++){
+    const v=cappedHole(sg.scores?.[playerId]?.[h],pars[h],strokes[h],CROIX_NET);
+    if(v==null) return null;                     // 18 trous incomplets → partie ignorée
+    brut+=v;
+  }
+  const slope=t.slope||113, cr=t.cr??t.par??course.par??72;
+  return {diff:Math.round((113/slope)*(brut-cr)*10)/10, brut,
+          date:g.created||(typeof g.id==="number"?g.id:0), name:g.name, courseName:course.name};
+}
+
+// Table officielle : combien de différentiels retenir selon le nombre de parties.
+// En dessous de 5 parties on ne propose RIEN (quelqu'un qui arrive peut se déclarer
+// comme il veut pendant 5 parties, ensuite la mesure parle).
+function indexSampleRule(n){
+  if(n<5)  return null;
+  if(n<6)  return {take:1,adj:0};
+  if(n<7)  return {take:2,adj:-1};
+  if(n<9)  return {take:2,adj:0};
+  if(n<12) return {take:3,adj:0};
+  if(n<15) return {take:4,adj:0};
+  if(n<17) return {take:5,adj:0};
+  if(n<19) return {take:6,adj:0};
+  if(n<20) return {take:7,adj:0};
+  return {take:8,adj:0};                         // 20 parties → les 8 meilleures
+}
+
+// Index calculé d'un joueur, sur ses 20 dernières parties.
+function computedIndex(playerId,games,courses){
+  const tous=(games||[]).filter(g=>g.done&&!g.test&&!g.isContainer)
+    .map(g=>scoreDifferential(g,playerId,courses)).filter(Boolean)
+    .sort((a,b)=>b.date-a.date);                 // plus récent d'abord
+  const fenetre=tous.slice(0,20);
+  const regle=indexSampleRule(fenetre.length);
+  if(!regle) return {index:null,parties:fenetre.length,manque:5-fenetre.length};
+  const meilleurs=[...fenetre].sort((a,b)=>a.diff-b.diff).slice(0,regle.take);
+  const moy=meilleurs.reduce((t,d)=>t+d.diff,0)/meilleurs.length+regle.adj;
+  // forme récente : moyenne des 5 derniers différentiels (indicateur, pas un index)
+  const cinq=fenetre.slice(0,5);
+  const forme=cinq.length>=3?Math.round((cinq.reduce((t,d)=>t+d.diff,0)/cinq.length)*10)/10:null;
+  return {index:Math.round(moy*10)/10, parties:fenetre.length, retenus:regle.take,
+          provisoire:fenetre.length<20, forme, total:tous.length};
+}
+
 // STABLEFORD — barème officiel, UNE seule implémentation pour toute l'app.
 // Points = 2 + (par du trou − score). Albatros 5 · eagle 4 · birdie 3 · par 2 · bogey 1.
 // PLANCHER À ZÉRO : double bogey, triple, quadruple ou pire valent tous 0. On n'enlève
@@ -642,7 +727,44 @@ export default function App(){
 // RECONNEXION en 2 temps : (1) petite sécurité — saisis ton index / niveau de la DERNIÈRE
 // connexion (sans le connaître, on n'entre pas sur le compte d'un autre) ; (2) confirme/ajuste
 // ton niveau du JOUR (il sert uniquement aux coups rendus et doit refléter ton vrai niveau).
-function SoftLogin({player,onOk,onCancel}){
+// Suggestion d'index : ce que disent les parties, à côté de ce que dit le joueur.
+// Rien n'est imposé — le bouton « adopter » remplit le champ, le joueur valide.
+function IndexSuggest({playerId,declared,games,courses,onAdopt,compact}){
+  const r=computedIndex(playerId,games||[],courses||[]);
+  if(r.index==null){
+    if(compact) return null;
+    return <div style={{fontSize:11,color:T.dim,marginTop:6}}>
+      📊 Index calculé : encore {r.manque} partie{r.manque>1?"s":""} à jouer
+      (il faut 5 parties complètes).</div>;
+  }
+  const d=parseFloat(declared);
+  const ecart=Number.isFinite(d)?Math.round((r.index-d)*10)/10:null;
+  const gros=ecart!=null&&Math.abs(ecart)>=2;
+  return (
+    <div style={{...card(gros?T.gold:T.line),marginTop:8,padding:"10px 12px",
+      background:gros?`${T.gold}12`:T.panel}}>
+      <div style={{display:"flex",alignItems:"center",gap:8,flexWrap:"wrap"}}>
+        <span style={{fontSize:12,color:T.dim}}>📊 Index calculé</span>
+        <span style={{fontFamily:"Anton",fontSize:20,color:gros?T.gold:T.accent}}>
+          {r.index.toFixed(1)}</span>
+        {ecart!=null&&ecart!==0&&<span style={{fontSize:12,color:T.dim}}>
+          ({ecart>0?"+":""}{ecart.toFixed(1)} vs déclaré)</span>}
+        {onAdopt&&<button onClick={()=>onAdopt(r.index)}
+          style={{...delBtn,marginLeft:"auto",borderColor:T.accent,color:T.accent,
+            fontSize:12,padding:"6px 12px"}}>Adopter</button>}
+      </div>
+      <div style={{fontSize:11,color:T.dim,marginTop:6,lineHeight:1.5}}>
+        {r.provisoire?"⚠️ Provisoire — ":""}
+        {r.retenus} meilleure{r.retenus>1?"s":""} sur {r.parties} partie{r.parties>1?"s":""}
+        {r.parties>=20?" (les 20 dernières)":""}.
+        {r.forme!=null&&<> · Forme sur 5 parties : <b style={{color:T.text}}>{r.forme.toFixed(1)}</b>
+          {r.forme<r.index-1?" 🔥 en progrès":r.forme>r.index+3?" 😓 en difficulté":" — stable"}</>}
+      </div>
+    </div>
+  );
+}
+
+function SoftLogin({player,onOk,onCancel,games,courses}){
   const ref=parseFloat(player.index)||0;
   const [step,setStep]=useState("check");
   const [val,setVal]=useState("");
@@ -683,6 +805,9 @@ function SoftLogin({player,onOk,onCancel}){
           <input type="number" step="0.1" value={newIdx} autoFocus
             onChange={e=>setNewIdx(e.target.value)} onKeyDown={e=>e.key==="Enter"&&finish()}
             style={inp}/></Field>
+        <div style={{textAlign:"left"}}>
+          <IndexSuggest playerId={player.id} declared={newIdx} games={games} courses={courses}
+            onAdopt={v=>setNewIdx(String(v))}/></div>
         {err&&<div style={{color:T.gold,fontSize:12,marginTop:8}}>{err}</div>}
         <button onClick={finish} style={addBtn}>Entrer</button>
       </>}
@@ -746,7 +871,7 @@ function WhoAreYou({members,loaded,cloud,games,courses,onPick,setMembers}){
     enterAs(updated);
   };
 
-  if(verifyFor) return <SoftLogin player={verifyFor}
+  if(verifyFor) return <SoftLogin player={verifyFor} games={games} courses={courses}
     onOk={(ni)=>softOk(verifyFor,ni)} onCancel={()=>setVerifyFor(null)}/>;
   if(profileFor) return <ProfileForm player={profileFor} cloud={cloud}
     onDone={(updated)=>{
@@ -1018,6 +1143,8 @@ function FaqTab(){
       ["👑 Membre ou invité : qui décide","Le FONDATEUR du club — et lui seul, même un organisateur ne peut pas — fait passer n'importe quel joueur de invité à membre et inversement, depuis 👤 Joueurs, sans attendre de demande.\nDans les DEUX sens, le changement ne vaut que pour la SUITE : promu, on démarre à zéro et les parties d'invité ne rapportent rien rétroactivement ; rétrogradé, on GARDE les points déjà acquis, rien n'est effacé du classement. Un membre rétrogradé perd aussi ses éventuels droits d'organisateur."],
       ["🧹 Ménage automatique","Un invité qui n'a pas joué depuis UN MOIS est supprimé automatiquement (fiche et cloud). Exception : tant qu'une demande d'adhésion est en attente, il n'est jamais supprimé. Les membres, eux, ne sont jamais purgés."],
       ["🎟️ Les invités","⚠️ Un invité ne marque JAMAIS de point (ni en partie, ni à la Ryder). MAIS il OCCUPE SA PLACE : il joue vraiment le classement de la partie et influence donc les points que prennent les membres.\nExemple, chouette à 3 avec un invité : s'il GAGNE, il ne marque rien, et le membre arrivé 2e prend les 2 points du 2e — pas les 4 du vainqueur. S'il finit dernier, rien ne change pour les membres.\nEt dans le face-à-face (tes confrontations directes), seuls les duels MEMBRE contre MEMBRE sont enregistrés."],
+      ["📊 L'index calculé (fini les débats de niveau)","L'app MESURE ton niveau à partir de tes parties, au lieu de te croire sur parole. Pour chaque partie terminée elle calcule un différentiel : (113 ÷ slope) × (score ajusté − SSS).\nL'INDEX = la moyenne de tes 8 MEILLEURS différentiels sur tes 20 dernières parties. En dessous de 20 parties, on retient moins de différentiels (5 parties → le meilleur, 9 → les 3 meilleurs, 12 → les 4…) et l'index est marqué PROVISOIRE. En dessous de 5 parties, rien n'est proposé : un nouveau venu reste sur son déclaratif le temps de se faire une carte.\nRien n'est imposé : l'index calculé s'affiche À CÔTÉ de ton index déclaré, à la connexion et à la création d'une partie, avec un bouton « Adopter ». C'est toi qui décides.\nEt la FORME sur les 5 dernières parties indique si tu es en progrès ou en difficulté en ce moment — c'est un indicateur, pas un index."],
+      ["❌ La croix : +4 net maximum","Sur un trou, on ne compte JAMAIS plus de 4 coups au-dessus du par. C'est la croix.\nLe plafond est en NET, et ça tranche le vieux débat : un joueur qui reçoit un coup sur le trou a droit à un coup de plus avant sa croix. Résultat, deux joueurs qui prennent tous les deux leur croix finissent au MÊME niveau net et PARTAGENT le trou. Celui qui a un coup rendu n'est pas avantagé pour avoir abandonné le trou, et c'est bien le but : au-delà de +4, on ramasse et on avance, l'étiquette et le temps de jeu passent devant.\nCe plafond sert au calcul de l'index : une mauvaise journée pèse, mais un seul trou catastrophique ne détruit pas durablement ton niveau mesuré."],
       ["🎯 Les coups rendus (brut / net / différentiel)","Coups rendus = index × (Slope ÷ 113) + (SSS − Par), arrondi. Ils sont distribués sur les trous du plus dur au plus facile, selon l'INDEX DE DIFFICULTÉ de la carte (le SI, de 1 à 18) — au-delà de 18, on repart au trou n°1 pour un 2e coup.\n• BRUT : on compare les coups réels, sans rien retrancher.\n• NET : net = brut − coups rendus. Chacun reçoit son total complet.\n• DIFFÉRENTIEL (à cocher en match play) : on retranche le plus bas du groupe. Le meilleur joue à 0 et les autres reçoivent seulement l'ÉCART.\nD'où l'importance d'un index fidèle et d'un parcours bien renseigné (par, SI, SSS, Slope)."],
       ["📊 Cumulé vs Moyenne","Deux classements : CUMULÉ (le total — plus tu joues/gagnes, plus tu montes) et MOYENNE par partie (pour comparer ceux qui jouent beaucoup et ceux qui jouent peu). À savoir : le bonus trophée d'une Ryder (le +5) compte au CUMULÉ mais PAS dans la moyenne — une Ryder y vaut 3 pour un gagnant, comme une victoire normale."],
       ["🔎 Détail des points","Tape un joueur dans le classement (« 🔎 Détail des points ») pour voir, partie par partie, d'où viennent ses points. Tu y trouves aussi tes confrontations directes."],
@@ -1548,6 +1675,10 @@ function NewGame({setTab}){
                   onChange={e=>setOverride(p.id,"index",parseFloat(e.target.value)||0)}
                   style={{...inp,marginTop:2,textAlign:"center"}}/></label>
             </div>
+            {/* Ce que disent ses parties, en face de ce qu'il a déclaré. « Adopter »
+                ne remplit que l'index DE CETTE PARTIE, pas sa fiche. */}
+            <IndexSuggest playerId={p.id} declared={getIndex(p)} games={games} courses={courses}
+              onAdopt={v=>setOverride(p.id,"index",v)}/>
           </div>))}
       </>)}
 
