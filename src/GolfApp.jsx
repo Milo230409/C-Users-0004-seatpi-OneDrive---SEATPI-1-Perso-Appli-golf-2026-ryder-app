@@ -11,7 +11,7 @@ import { loadGroup, upsertEntity, deleteEntity, deleteEntityByDataId, deleteGame
      par défaut, renommables.
    ============================================================ */
 
-const APP_VERSION="v4.09 · la croix et le ramassage (R)"; // ← change à chaque mise en prod pour vérifier
+const APP_VERSION="v4.10 · stats de la croix"; // ← change à chaque mise en prod pour vérifier
 // Valeurs par défaut EN DUR (toujours présentes, même sur un nouveau téléphone / cache vidé).
 // Modifiables dans Réglages ; ce qui y est saisi remplace ces valeurs.
 const DEFAULT_API_KEY="HZG53L3HRXILJV56FO5NENQQGU";
@@ -2762,6 +2762,8 @@ function History({openId,onConsumeOpen}){
     const n=await cleanupDuplicates();
     setCleaning(n>0?`✅ ${n} doublon(s) supprimé(s)`:"✅ Aucun doublon");
     setTimeout(()=>setCleaning(""),3000); };
+  const [statsCx,setStatsCx]=useState(null);
+  const voirStatsCroix=()=>setStatsCx(statsCroix(games,courses));
   const doClearAll=async()=>{
     if(!confirm("⚠️ Supprimer DÉFINITIVEMENT TOUTES les parties et repartir à zéro ? (irréversible, le classement sera vidé)")) return;
     await clearAllGames(); };
@@ -2820,6 +2822,26 @@ function History({openId,onConsumeOpen}){
         {cloud&&<button onClick={doCleanup} style={{...delBtn,width:"100%",fontSize:12,
           borderColor:T.gold,color:T.gold}}>🧹 Nettoyer les doublons (réparer le classement)</button>}
         {cleaning&&<div style={{fontSize:11,color:T.accent,textAlign:"center"}}>{cleaning}</div>}
+        <button onClick={voirStatsCroix} style={{...delBtn,width:"100%",fontSize:12,
+          borderColor:T.eu,color:T.eu}}>❌ Combien de trous la règle de la croix change-t-elle ?</button>
+        {statsCx&&(
+          <div style={{...card(T.eu),fontSize:12,color:T.dim,lineHeight:1.6}}>
+            <div style={{fontWeight:800,color:T.text,marginBottom:6}}>
+              Sur {statsCx.parties} partie{statsCx.parties>1?"s":""} · {statsCx.trous} trous joués</div>
+            Trous où <b style={{color:T.text}}>tout le monde</b> était à +{CROIX_NET} ou pire :
+            {" "}<b style={{color:T.gold}}>{statsCx.trousCroix}</b>
+            {statsCx.trous?` (${Math.round(statsCx.trousCroix/statsCx.trous*1000)/10} %)`:""}<br/>
+            Parmi eux, trous qui étaient <b style={{color:T.text}}>gagnés aux coups rendus</b> et
+            qui seraient désormais <b style={{color:T.text}}>partagés</b> :
+            {" "}<b style={{color:T.accent}}>{statsCx.changes}</b>
+            {statsCx.trous?` (${Math.round(statsCx.changes/statsCx.trous*1000)/10} % des trous)`:""}
+            {statsCx.exemples.length>0&&<><br/><span style={{fontSize:11}}>
+              ex. {statsCx.exemples.join(" · ")}</span></>}
+            <div style={{fontSize:11,marginTop:8,color:T.dim}}>
+              Les parties d'avant n'ont pas le marqueur R : on ne peut pas savoir qui avait
+              ramassé. Ce chiffre mesure donc uniquement l'effet « plus de coups rendus quand
+              tout le monde est à la croix ».</div>
+          </div>)}
         <button onClick={doClearAll} style={{...delBtn,width:"100%",fontSize:12,
           borderColor:T.us,color:T.us}}>🗑️ Tout supprimer · repartir à zéro</button>
       </div>
@@ -4447,6 +4469,50 @@ function bestOnHole(ids,nets,rentre,h){
   const aMin=en.filter(id=>nets[id][h]===min);
   const finis=aMin.filter(id=>rentre[id][h]);
   return finis.length?finis:aMin;
+}
+
+/* Combien de fois la règle de la croix aurait-elle changé quelque chose ?
+   On relit tout l'historique et on compte les trous où TOUS les joueurs étaient à +4 ou
+   pire — les seuls où la nouvelle règle intervient. Les parties d'avant n'ont pas le
+   marqueur R, donc on ne peut pas distinguer « rentré » de « ramassé » rétroactivement :
+   on mesure seulement combien de trous, décidés autrefois aux coups rendus, seraient
+   désormais partagés. C'est le chiffre qui relativise le débat. */
+function statsCroix(games,courses){
+  let parties=0,trous=0,trousCroix=0,changes=0;
+  const exemples=[];
+  (games||[]).forEach(g=>{
+    if(!g.done||g.test||g.isContainer) return;
+    const subs=g.rounds
+      ? g.rounds.flatMap(r=>(r.subgames||[]).map(sg=>({sg,c:courses.find(x=>String(x.id)===String(r.courseId))})))
+      : (g.subgames||[]).map(sg=>({sg,c:courses.find(x=>String(x.id)===String(g.courseId))}));
+    let vue=false;
+    subs.forEach(({sg,c})=>{
+      if(!c||(sg.players||[]).length<2) return;
+      const ps=(sg.players||[]).map(id=>(g.roster||[]).find(p=>String(p.id)===String(id))).filter(Boolean);
+      if(ps.length<2) return;
+      const pars=holePars(c);
+      const st={}; ps.forEach(p=>{
+        const chp=effChp(p,ps,c,sg.hcpRelative);
+        st[p.id]=strokesPerHole(chp,c.si);});
+      for(let h=0;h<18;h++){
+        const bruts=ps.map(p=>sg.scores?.[p.id]?.[h]);
+        if(bruts.some(v=>v==null)) continue;
+        trous++; vue=true;
+        const seuil=pars[h]+CROIX_NET;
+        if(!bruts.every(v=>v>=seuil)) continue;      // quelqu'un a fait mieux que la croix
+        trousCroix++;
+        // avant : on départageait aux coups rendus. Y avait-il un gagnant unique ?
+        const nets=ps.map((p,i)=>bruts[i]-(st[p.id][h]||0));
+        const min=Math.min(...nets);
+        if(nets.filter(v=>v===min).length<ps.length){  // il y avait un gagnant → désormais partagé
+          changes++;
+          if(exemples.length<3) exemples.push(`${g.name} · trou ${h+1} (par ${pars[h]})`);
+        }
+      }
+    });
+    if(vue) parties++;
+  });
+  return {parties,trous,trousCroix,changes,exemples};
 }
 
 function computeSub(sg,ps,course,net){
