@@ -11,7 +11,7 @@ import { loadGroup, upsertEntity, deleteEntity, deleteEntityByDataId, deleteGame
      par défaut, renommables.
    ============================================================ */
 
-const APP_VERSION="v4.06 · parcours de Nîmes Vacquerolles"; // ← change à chaque mise en prod pour vérifier
+const APP_VERSION="v4.07 · Stableford : par réel du trou (correctif)"; // ← change à chaque mise en prod pour vérifier
 // Valeurs par défaut EN DUR (toujours présentes, même sur un nouveau téléphone / cache vidé).
 // Modifiables dans Réglages ; ce qui y est saisi remplace ces valeurs.
 const DEFAULT_API_KEY="HZG53L3HRXILJV56FO5NENQQGU";
@@ -127,6 +127,17 @@ function strokesPerHole(chp,si){
 function teeData(course,teeName){
   if(!course?.tees?.length) return {cr:72,slope:130,par:72};
   return course.tees.find(t=>t.name===teeName)||course.tees[0];
+}
+// STABLEFORD — barème officiel, UNE seule implémentation pour toute l'app.
+// Points = 2 + (par du trou − score). Albatros 5 · eagle 4 · birdie 3 · par 2 · bogey 1.
+// PLANCHER À ZÉRO : double bogey, triple, quadruple ou pire valent tous 0. On n'enlève
+// JAMAIS de point en Stableford, on ne fait qu'additionner.
+// ⚠️ Le par passé ici doit être celui DU TROU (holePars), pas le par moyen du parcours :
+// avec un par moyen, un double bogey sur un par 3 rapportait 1 point et un bogey sur un
+// par 5 en rapportait 0.
+function stablefordPoints(score,parTrou){
+  if(score==null) return 0;
+  return Math.max(0, 2+(parTrou-score));
 }
 // par de chaque trou : utilise course.pars si présent, sinon répartit le par global
 function holePars(course){
@@ -995,7 +1006,7 @@ function FaqTab(){
     ]],
     ["🎮 Les formules de jeu",[
       ["🎯 2 niveaux de points","Deux choses distinctes : (1) le RÉSULTAT de la partie — qui gagne, dans le langage de la formule ; (2) les POINTS DE SAISON — un système de DUELS identique pour TOUTES les formules, qui alimente le classement. Une partie non validée = 0 point. (Net = brut − coups rendus.)"],
-      ["👥 À 2 joueurs","• Match Play 1v1 : le net le plus bas gagne le trou → statut 1 UP / All Square / 2&1, mis à jour après chaque trou. • Stroke Play net : plus petit total de coups nets. • Stableford (net ou brut) : eagle 4 · birdie 3 · par 2 · bogey 1 · double+ 0. • Skins : 1 pt/trou au net le plus bas ; égalité → le point se REPORTE au trou suivant."],
+      ["👥 À 2 joueurs","• Match Play 1v1 : le net le plus bas gagne le trou → statut 1 UP / All Square / 2&1, mis à jour après chaque trou. • Stroke Play net : plus petit total de coups nets. • Stableford (net ou brut) : albatros 5 · eagle 4 · birdie 3 · par 2 · bogey 1 · double bogey ou PIRE 0 — on n'enlève jamais de point, triple et quadruple valent 0 comme le double. Les points se calculent sur le par RÉEL du trou. • Skins : 1 pt/trou au net le plus bas ; égalité → le point se REPORTE au trou suivant."],
       ["👥 À 3 joueurs","• Chouette (6 pts/trou) selon les 3 nets : 4/2/0 si tous différents · 3/3/0 (égalité 1er) · 4/1/1 (égalité 2e) · 2/2/2 (les 3 à égalité). • 1v1v1 : le net le plus bas du trou prend 1 pt (partagé si égalité). • Stableford et Skins : comme à 2."],
       ["👥👥 À 4 joueurs (2 contre 2)","Les FOURBALL comparent la meilleure balle nette de chaque équipe, trou par trou → statut 1 UP / All Square / 2&1. • Fourball (meilleure balle) : chacun sa balle. • Fourball — meilleure & moins bonne : 2 pts/trou (1 pt meilleure balle + 1 pt moins bonne), on cumule. • Foursome / Greensome : une balle, coups alternés. • Scramble : on repart toujours de la meilleure position. • Chamble : chacun sa balle SAUF le drive (toute l'équipe repart du meilleur coup de départ). • Mexicaine (brut) : points cumulés (par+par +5, 2 birdies +10, inversion par birdie adverse), expliqués dans « Faits de jeu »."],
     ]],
@@ -3632,11 +3643,9 @@ function SubGame({sg,course,mode,playerById,setScore,validateHole,done}){
 
 /* ===== Tableau de résultats live, visuel, sous la saisie ===== */
 function stablefordBrut(sg,p,course,validated){
-  // barème brut : eagle+ 4 / birdie 3 / par 2 / bogey 1 / double+ 0
   const pars=holePars(course);let pts=0;
   validated.forEach(h=>{const g=sg.scores?.[p.id]?.[h];if(g==null)return;
-    const d=g-pars[h]; // vs par (brut)
-    pts+=d<=-2?4:d===-1?3:d===0?2:d===1?1:0;});
+    pts+=stablefordPoints(g,pars[h]);});
   return pts;
 }
 function stablefordNet(sg,p,course,validated){
@@ -3645,8 +3654,7 @@ function stablefordNet(sg,p,course,validated){
   const strokes=strokesPerHole(chp,course?.si||[]);
   const pars=holePars(course);let pts=0;
   validated.forEach(h=>{const g=sg.scores?.[p.id]?.[h];if(g==null)return;
-    const s=g-(strokes[h]||0),d=s-pars[h];
-    pts+=d<=-2?4:d===-1?3:d===0?2:d===1?1:0;});
+    pts+=stablefordPoints(g-(strokes[h]||0),pars[h]);});
   return pts;
 }
 /* ===== Série d'évolution de la CONFRONTATION (selon la formule), trou par trou =====
@@ -3703,9 +3711,9 @@ function confrontationSeries(sg,ps,course,net){
 
   // 4) STABLEFORD → points cumulés par joueur
   if(["stableford","stableford_net","stableford_gross"].includes(f)){
-    const parH=Math.round((course.par||72)/18);
+    const parsH=holePars(course);
     const series=ps.map((p,idx)=>{let cum=0;const pts=[];
-      validated.forEach(h=>{const s=netOf(p,h);if(s!=null)cum+=Math.max(0,2+(parH-s));pts.push({h,v:cum});});
+      validated.forEach(h=>{const s=netOf(p,h);if(s!=null)cum+=stablefordPoints(s,parsH[h]);pts.push({h,v:cum});});
       return {name:dn(p),pts,color:EVO_PALETTE[idx%EVO_PALETTE.length],total:cum};}).sort((a,b)=>b.total-a.total);
     return {kind:"lines",unit:"pts",sub:`Stableford ${useNet?"net":"brut"} cumulé`,series};
   }
@@ -3968,8 +3976,9 @@ function LiveBoard({sg,ps,course,net,result}){
         const useNet=f==="stableford_gross"?false:net;
         const strokes=useNet?strokesPerHole(chp,course?.si):new Array(18).fill(0);
         let pts=0;
+        const parsH=holePars(course);
         validated.forEach(h=>{const g=sg.scores?.[p.id]?.[h];if(g==null)return;
-          const s=g-strokes[h];pts+=Math.max(0,2+(holePars(course)[h]-s));});
+          pts+=stablefordPoints(g-strokes[h],parsH[h]);});
         return {p,val:pts};
       });
     }
@@ -4357,9 +4366,9 @@ function computeSub(sg,ps,course,net){
     return {summary:lead,winner:cumA>cumB?A:cumB>cumA?B:null,teamA:cumA,teamB:cumB};
   }
   if(f==="stableford"||f==="stableford_net"||f==="stableford_gross"){
-    const par=course.par||72;const stbl={};
+    const parsH=holePars(course);const stbl={};
     ps.forEach(p=>{let pts=0;for(let h=0;h<18;h++){const s=nets[p.id][h];if(s==null)continue;
-      const parH=Math.round(par/18);pts+=Math.max(0,2+(parH-s));}stbl[p.id]=pts;});
+      pts+=stablefordPoints(s,parsH[h]);}stbl[p.id]=pts;});
     const rank=ps.map(p=>({name:dispName(p),pts:stbl[p.id],
       bd:countNetBirdies(nets[p.id],course)}))
       .sort((a,b)=>b.pts-a.pts||b.bd-a.bd);
