@@ -11,7 +11,7 @@ import { loadGroup, upsertEntity, deleteEntity, deleteEntityByDataId, deleteGame
      par défaut, renommables.
    ============================================================ */
 
-const APP_VERSION="v4.10 · stats de la croix"; // ← change à chaque mise en prod pour vérifier
+const APP_VERSION="v4.11 · index : calcul expliqué cas par cas"; // ← change à chaque mise en prod pour vérifier
 // Valeurs par défaut EN DUR (toujours présentes, même sur un nouveau téléphone / cache vidé).
 // Modifiables dans Réglages ; ce qui y est saisi remplace ces valeurs.
 const DEFAULT_API_KEY="HZG53L3HRXILJV56FO5NENQQGU";
@@ -183,6 +183,15 @@ function scoreDifferential(g,playerId,courses){
 // Table officielle : combien de différentiels retenir selon le nombre de parties.
 // En dessous de 5 parties on ne propose RIEN (quelqu'un qui arrive peut se déclarer
 // comme il veut pendant 5 parties, ensuite la mesure parle).
+// La phrase affichée au joueur : elle dit exactement ce qui est calculé, avec ses
+// chiffres à lui. Pas de jargon, pas de « provisoire » : on énonce la règle appliquée.
+function phraseCalcul(parties,retenus,adj){
+  const m=retenus>1?`tes ${retenus} meilleures parties`:"ta meilleure partie";
+  const moins=adj?` moins ${Math.abs(adj)} point`:"";
+  if(parties>=20) return `Tes 20 dernières parties, moyenne de tes 8 meilleures.`;
+  return `Tu as ${parties} parties. En dessous de 20, on prend la moyenne de ${m}${moins}. `
+    +`À 20 parties, ce sera la moyenne de tes 8 meilleures.`;
+}
 function indexSampleRule(n){
   if(n<5)  return null;
   if(n<6)  return {take:1,adj:0};
@@ -210,7 +219,7 @@ function computedIndex(playerId,games,courses){
   const cinq=fenetre.slice(0,5);
   const forme=cinq.length>=3?Math.round((cinq.reduce((t,d)=>t+d.diff,0)/cinq.length)*10)/10:null;
   return {index:Math.round(moy*10)/10, parties:fenetre.length, retenus:regle.take,
-          provisoire:fenetre.length<20, forme, total:tous.length};
+          adj:regle.adj, forme, total:tous.length};
 }
 
 // STABLEFORD — barème officiel, UNE seule implémentation pour toute l'app.
@@ -733,9 +742,10 @@ function IndexSuggest({playerId,declared,games,courses,onAdopt,compact}){
   const r=computedIndex(playerId,games||[],courses||[]);
   if(r.index==null){
     if(compact) return null;
-    return <div style={{fontSize:11,color:T.dim,marginTop:6}}>
-      📊 Index calculé : encore {r.manque} partie{r.manque>1?"s":""} à jouer
-      (il faut 5 parties complètes).</div>;
+    return <div style={{fontSize:11,color:T.dim,marginTop:6,lineHeight:1.5}}>
+      📊 <b style={{color:T.text}}>Index calculé : pas encore disponible.</b> Il faut
+      5 parties complètes pour en calculer un. Tu en as {r.parties} — encore
+      {" "}{r.manque} à jouer.</div>;
   }
   const d=parseFloat(declared);
   const ecart=Number.isFinite(d)?Math.round((r.index-d)*10)/10:null;
@@ -754,11 +764,10 @@ function IndexSuggest({playerId,declared,games,courses,onAdopt,compact}){
             fontSize:12,padding:"6px 12px"}}>Adopter</button>}
       </div>
       <div style={{fontSize:11,color:T.dim,marginTop:6,lineHeight:1.5}}>
-        {r.provisoire?"⚠️ Provisoire — ":""}
-        {r.retenus} meilleure{r.retenus>1?"s":""} sur {r.parties} partie{r.parties>1?"s":""}
-        {r.parties>=20?" (les 20 dernières)":""}.
-        {r.forme!=null&&<> · Forme sur 5 parties : <b style={{color:T.text}}>{r.forme.toFixed(1)}</b>
-          {r.forme<r.index-1?" 🔥 en progrès":r.forme>r.index+3?" 😓 en difficulté":" — stable"}</>}
+        {phraseCalcul(r.parties,r.retenus,r.adj)}
+        {r.forme!=null&&<><br/>Tes 5 dernières parties donnent
+          {" "}<b style={{color:T.text}}>{r.forme.toFixed(1)}</b> :
+          {r.forme<r.index-1?" tu progresses 🔥":r.forme>r.index+3?" passage difficile 😓":" tu es stable"}</>}
       </div>
     </div>
   );
@@ -1143,8 +1152,8 @@ function FaqTab(){
       ["👑 Membre ou invité : qui décide","Le FONDATEUR du club — et lui seul, même un organisateur ne peut pas — fait passer n'importe quel joueur de invité à membre et inversement, depuis 👤 Joueurs, sans attendre de demande.\nDans les DEUX sens, le changement ne vaut que pour la SUITE : promu, on démarre à zéro et les parties d'invité ne rapportent rien rétroactivement ; rétrogradé, on GARDE les points déjà acquis, rien n'est effacé du classement. Un membre rétrogradé perd aussi ses éventuels droits d'organisateur."],
       ["🧹 Ménage automatique","Un invité qui n'a pas joué depuis UN MOIS est supprimé automatiquement (fiche et cloud). Exception : tant qu'une demande d'adhésion est en attente, il n'est jamais supprimé. Les membres, eux, ne sont jamais purgés."],
       ["🎟️ Les invités","⚠️ Un invité ne marque JAMAIS de point (ni en partie, ni à la Ryder). MAIS il OCCUPE SA PLACE : il joue vraiment le classement de la partie et influence donc les points que prennent les membres.\nExemple, chouette à 3 avec un invité : s'il GAGNE, il ne marque rien, et le membre arrivé 2e prend les 2 points du 2e — pas les 4 du vainqueur. S'il finit dernier, rien ne change pour les membres.\nEt dans le face-à-face (tes confrontations directes), seuls les duels MEMBRE contre MEMBRE sont enregistrés."],
-      ["📊 L'index calculé (fini les débats de niveau)","L'app MESURE ton niveau à partir de tes parties, au lieu de te croire sur parole. Pour chaque partie terminée elle calcule un différentiel : (113 ÷ slope) × (score ajusté − SSS).\nL'INDEX = la moyenne de tes 8 MEILLEURS différentiels sur tes 20 dernières parties. En dessous de 20 parties, on retient moins de différentiels (5 parties → le meilleur, 9 → les 3 meilleurs, 12 → les 4…) et l'index est marqué PROVISOIRE. En dessous de 5 parties, rien n'est proposé : un nouveau venu reste sur son déclaratif le temps de se faire une carte.\nRien n'est imposé : l'index calculé s'affiche À CÔTÉ de ton index déclaré, à la connexion et à la création d'une partie, avec un bouton « Adopter ». C'est toi qui décides.\nEt la FORME sur les 5 dernières parties indique si tu es en progrès ou en difficulté en ce moment — c'est un indicateur, pas un index."],
-      ["❌ La croix et le R (ramassé)","On ne joue JAMAIS au-dessus de +4 : soit tu rentres la balle en +4 maximum, soit tu ramasses. À la saisie, le pavé s'arrête à par+4 et propose un bouton R. Un R compte +4, sans coup rendu.\nLA RÈGLE : on compare les scores nets comme d'habitude. MAIS si tout le monde est à la croix (+4 rentré ou ramassé), on ne regarde plus les coups rendus — le trou revient à ceux qui ont RENTRÉ la balle, partagé entre eux ; si personne ne l'a rentrée, trou partagé.\nAutrement dit, un coup rendu ne sert que s'il reste quelqu'un pour faire mieux que la croix. Quand tout le monde a explosé, seul compte d'avoir fini le trou.\nExemples sur un par 4, toi sans coup rendu, lui avec un coup rendu : toi 8 rentré contre lui 8 rentré → PARTAGÉ · toi 8 rentré contre lui R → TU GAGNES · toi 7 contre lui 8 rentré → PARTAGÉ (son net vaut 7) · tous les deux R → PARTAGÉ.\nLes parties enregistrées avant cette règle ne changent pas."],
+      ["📊 L'index calculé (fini les débats de niveau)","L'app MESURE ton niveau à partir de tes parties, au lieu de te croire sur parole. Pour chaque partie terminée elle calcule un DIFFÉRENTIEL : (113 ÷ slope) × (score ajusté − SSS). Ton index est la moyenne de tes MEILLEURS différentiels.\nCOMBIEN EN RETIENT-ON ? Ça dépend du nombre de parties que tu as jouées :\n· moins de 5 parties → rien du tout, tu restes sur ton déclaratif\n· 5 parties → ta meilleure\n· 6 parties → tes 2 meilleures, moins 1 point\n· 7 ou 8 → tes 2 meilleures\n· 9 à 11 → tes 3 meilleures\n· 12 à 14 → tes 4 meilleures\n· 15 ou 16 → tes 5 meilleures\n· 17 ou 18 → tes 6 meilleures\n· 19 → tes 7 meilleures\n· 20 et plus → tes 8 meilleures, sur tes 20 DERNIÈRES parties\nPlus tu joues, plus la mesure se resserre. Au-delà de 20 parties, seules les 20 dernières comptent : un vieux carton d'il y a deux ans ne te suit pas.\nRien n'est imposé : l'index calculé s'affiche À CÔTÉ de ton index déclaré, à la connexion et à la création d'une partie, avec un bouton « Adopter ».\n⚠️ À la CONNEXION, adopter met à jour ta fiche, c'est durable. À la CRÉATION D'UNE PARTIE, ça ne vaut que pour cette partie-là et la fiche du joueur n'est pas touchée.\nEnfin, tes 5 dernières parties donnent un second chiffre : il dit si tu progresses ou si tu traverses un passage difficile en ce moment. C'est un indicateur de forme, pas un index."],
+            ["❌ La croix et le R (ramassé)","On ne joue JAMAIS au-dessus de +4 : soit tu rentres la balle en +4 maximum, soit tu ramasses. À la saisie, le pavé s'arrête à par+4 et propose un bouton R. Un R compte +4, sans coup rendu.\nLA RÈGLE : on compare les scores nets comme d'habitude. MAIS si tout le monde est à la croix (+4 rentré ou ramassé), on ne regarde plus les coups rendus — le trou revient à ceux qui ont RENTRÉ la balle, partagé entre eux ; si personne ne l'a rentrée, trou partagé.\nAutrement dit, un coup rendu ne sert que s'il reste quelqu'un pour faire mieux que la croix. Quand tout le monde a explosé, seul compte d'avoir fini le trou.\nExemples sur un par 4, toi sans coup rendu, lui avec un coup rendu : toi 8 rentré contre lui 8 rentré → PARTAGÉ · toi 8 rentré contre lui R → TU GAGNES · toi 7 contre lui 8 rentré → PARTAGÉ (son net vaut 7) · tous les deux R → PARTAGÉ.\nLes parties enregistrées avant cette règle ne changent pas."],
             ["🎯 Les coups rendus (brut / net / différentiel)","Coups rendus = index × (Slope ÷ 113) + (SSS − Par), arrondi. Ils sont distribués sur les trous du plus dur au plus facile, selon l'INDEX DE DIFFICULTÉ de la carte (le SI, de 1 à 18) — au-delà de 18, on repart au trou n°1 pour un 2e coup.\n• BRUT : on compare les coups réels, sans rien retrancher.\n• NET : net = brut − coups rendus. Chacun reçoit son total complet.\n• DIFFÉRENTIEL (à cocher en match play) : on retranche le plus bas du groupe. Le meilleur joue à 0 et les autres reçoivent seulement l'ÉCART.\nD'où l'importance d'un index fidèle et d'un parcours bien renseigné (par, SI, SSS, Slope)."],
       ["📊 Cumulé vs Moyenne","Deux classements : CUMULÉ (le total — plus tu joues/gagnes, plus tu montes) et MOYENNE par partie (pour comparer ceux qui jouent beaucoup et ceux qui jouent peu). À savoir : le bonus trophée d'une Ryder (le +5) compte au CUMULÉ mais PAS dans la moyenne — une Ryder y vaut 3 pour un gagnant, comme une victoire normale."],
       ["🔎 Détail des points","Tape un joueur dans le classement (« 🔎 Détail des points ») pour voir, partie par partie, d'où viennent ses points. Tu y trouves aussi tes confrontations directes."],
