@@ -11,7 +11,7 @@ import { loadGroup, upsertEntity, deleteEntity, deleteEntityByDataId, deleteGame
      par défaut, renommables.
    ============================================================ */
 
-const APP_VERSION="v4.11 · index : calcul expliqué cas par cas"; // ← change à chaque mise en prod pour vérifier
+const APP_VERSION="v4.12 · CORRECTIF saisie des scores"; // ← change à chaque mise en prod pour vérifier
 // Valeurs par défaut EN DUR (toujours présentes, même sur un nouveau téléphone / cache vidé).
 // Modifiables dans Réglages ; ce qui y est saisi remplace ces valeurs.
 const DEFAULT_API_KEY="HZG53L3HRXILJV56FO5NENQQGU";
@@ -3101,15 +3101,21 @@ function GameDetail({g,members,courses,games,setGames,back,openGame}){
       sc[pid][hole]=v===""?undefined:Math.max(1,+v);return {...sg,scores:sc};})};})});
   // RAMASSAGE : on mémorise le R ET on écrit le score plafonné (par+4), sinon la partie
   // ne serait jamais « complète » et ne compterait pas au classement.
-  const setPickedSimple=(sgId,pid,hole,on)=>save({...g,subgames:g.subgames.map(sg=>{
-    if(sg.id!==sgId) return sg;const pk={...(sg.picked||{})};pk[pid]={...(pk[pid]||{})};
+  // ⚠️ Score et drapeau R DOIVENT partir dans la MÊME sauvegarde. Deux appels successifs
+  // repartent tous les deux de l'état figé de la partie : le second écrase le premier et
+  // le score saisi est perdu. C'est exactement le bug de la v4.09 à v4.11.
+  const majTrou=(sg,pid,hole,v,on)=>{
+    const sc={...sg.scores};sc[pid]={...(sc[pid]||{})};
+    sc[pid][hole]=v===""?undefined:Math.max(1,+v);
+    const pk={...(sg.picked||{})};pk[pid]={...(pk[pid]||{})};
     if(on) pk[pid][hole]=true; else delete pk[pid][hole];
-    return {...sg,picked:pk};})});
-  const setPickedRound=(rid,sgId,pid,hole,on)=>save({...g,rounds:g.rounds.map(r=>{
-    if(r.id!==rid) return r;return {...r,subgames:r.subgames.map(sg=>{
-      if(sg.id!==sgId) return sg;const pk={...(sg.picked||{})};pk[pid]={...(pk[pid]||{})};
-      if(on) pk[pid][hole]=true; else delete pk[pid][hole];
-      return {...sg,picked:pk};})};})});
+    return {...sg,scores:sc,picked:pk};
+  };
+  const setHoleSimple=(sgId,pid,hole,v,on)=>save({...g,subgames:g.subgames.map(sg=>
+    sg.id!==sgId?sg:majTrou(sg,pid,hole,v,on))});
+  const setHoleRound=(rid,sgId,pid,hole,v,on)=>save({...g,rounds:g.rounds.map(r=>
+    r.id!==rid?r:{...r,subgames:r.subgames.map(sg=>
+      sg.id!==sgId?sg:majTrou(sg,pid,hole,v,on))})});
   // validation d'un trou (toggle) → met à jour sg.validated
   const toggleHoleSimple=(sgId,hole)=>save({...g,subgames:g.subgames.map(sg=>{
     if(sg.id!==sgId) return sg;const v=sg.validated||[];
@@ -3181,8 +3187,8 @@ function GameDetail({g,members,courses,games,setGames,back,openGame}){
         // rendu épuré de la SAISIE d'une partie (formule + scoreur + grille)
         const renderScoring=(m)=>{const {sg,rid,rc}=m;
           const setF = rid!=null ? v=>setSubFormula(rid,sg.id,v) : v=>setSubFormulaSimple(sg.id,v);
-          const setSc = rid!=null ? (sid,pid,h,v)=>setScoreRound(rid,sid,pid,h,v) : setScoreSimple;
-          const setPk = rid!=null ? (sid,pid,h,on)=>setPickedRound(rid,sid,pid,h,on) : setPickedSimple;
+          const setSc = rid!=null ? (sid,pid,h,v,on)=>setHoleRound(rid,sid,pid,h,v,on)
+                                  : (sid,pid,h,v,on)=>setHoleSimple(sid,pid,h,v,on);
           const valH = rid!=null ? (sid,h)=>toggleHoleRound(rid,sid,h) : toggleHoleSimple;
           const setScr = rid!=null ? pid=>setScorerRound(rid,sg.id,pid) : pid=>setScorerSimple(sg.id,pid);
           return (<div key={m.key}>
@@ -3194,7 +3200,7 @@ function GameDetail({g,members,courses,games,setGames,back,openGame}){
             {!g.done&&<ScorerPicker sg={sg} label={null} scorerId={scorerOf(sg)} canEdit={canEditSub(sg)} myId={myId}
               players={sg.players.map(playerById).filter(Boolean)} onPick={setScr} playerById={playerById}/>}
             <SubGame sg={sg} course={rc} mode={g.mode} playerById={playerById}
-              setScore={setSc} setPicked={setPk} validateHole={valH} done={g.done||!canEditSub(sg)}/>
+              setScore={setSc} validateHole={valH} done={g.done||!canEditSub(sg)}/>
           </div>);};
         // bandeau de contrôles (tirage, équipes, reconfig) — niveau « vue d'ensemble »
         const teamsFormed=g.roster.some(p=>p.team===0||p.team===1);
@@ -3575,7 +3581,7 @@ function scoreColor(d){
   const blues=["#4c8dff","#6ba6ff","#94c2ff","#bcd9ff"]; // birdie · eagle · albatros · +
   return blues[Math.min(-d-1,blues.length-1)];
 }
-function SubGame({sg,course,mode,playerById,setScore,setPicked,validateHole,done}){
+function SubGame({sg,course,mode,playerById,setScore,validateHole,done}){
   const ps=sg.players.map(playerById).filter(Boolean);
   const net=mode==="net";
   const result=useMemo(()=>computeSub(sg,ps,course,net),[sg,ps,course,net]);
@@ -3592,14 +3598,13 @@ function SubGame({sg,course,mode,playerById,setScore,setPicked,validateHole,done
     strokesByPlayer[p.id]=net?strokesPerHole(chp,course?.si):new Array(18).fill(0);});
   const allScored=h=>ps.every(p=>sg.scores?.[p.id]?.[h]!=null);
   const padPlayer=pad?ps.find(p=>p.id===pad.pid):null;
-  const enter=(n)=>{ if(!pad) return; setScore(sg.id,pad.pid,pad.hole,String(n));
-    setPicked&&setPicked(sg.id,pad.pid,pad.hole,false);
+  const enter=(n)=>{ if(!pad) return;
+    setScore(sg.id,pad.pid,pad.hole,String(n),false);   // score saisi → le R est levé
     setPad(null); // referme : le pavé se replacera au prochain clic, pile sur la case
   };
-  // RAMASSÉ : score plafonné à par+4 et drapeau R. On ne joue jamais au-dessus de +4.
+  // RAMASSÉ : score plafonné à par+4 et drapeau R, dans la même écriture.
   const ramasser=()=>{ if(!pad) return;
-    setScore(sg.id,pad.pid,pad.hole,String(pars[pad.hole]+CROIX_NET));
-    setPicked&&setPicked(sg.id,pad.pid,pad.hole,true);
+    setScore(sg.id,pad.pid,pad.hole,String(pars[pad.hole]+CROIX_NET),true);
     setPad(null);
   };
   const aRamasse=(pid,h)=>!!(sg.picked?.[pid]?.[h]);
