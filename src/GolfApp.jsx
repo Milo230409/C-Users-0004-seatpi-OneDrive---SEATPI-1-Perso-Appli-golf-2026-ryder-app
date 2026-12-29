@@ -11,7 +11,7 @@ import { loadGroup, upsertEntity, deleteEntity, deleteEntityByDataId, deleteGame
      par défaut, renommables.
    ============================================================ */
 
-const APP_VERSION="v4.12 · CORRECTIF saisie des scores"; // ← change à chaque mise en prod pour vérifier
+const APP_VERSION="v4.13 · pavé de saisie : hauteur corrigée"; // ← change à chaque mise en prod pour vérifier
 // Valeurs par défaut EN DUR (toujours présentes, même sur un nouveau téléphone / cache vidé).
 // Modifiables dans Réglages ; ce qui y est saisi remplace ces valeurs.
 const DEFAULT_API_KEY="HZG53L3HRXILJV56FO5NENQQGU";
@@ -3666,13 +3666,21 @@ function SubGame({sg,course,mode,playerById,setScore,validateHole,done}){
 
         {/* pavé 1→9 FLOTTANT, pile près du doigt, recalé dans l'écran */}
         {pad && padPlayer && pad.hole===h && (()=>{
-          const PADW=232, PADH=168, M=8;
+          // Hauteur CALCULÉE à partir du contenu réel : le pavé compte maintenant
+          // jusqu'à par+4 boutons, plus R et ✕. Une hauteur fixe le faisait déborder
+          // sous l'écran et rendait la dernière rangée inatteignable.
+          const NB=pars[h]+CROIX_NET+2;               // chiffres + R + ✕
+          const RANGS=Math.ceil(NB/5);
+          const PADW=232, M=8;
+          const PADH=24+20+RANGS*44+(RANGS-1)*6+22;   // marges + titre + rangées + note
           const vw=typeof window!=="undefined"?window.innerWidth:380;
           const vh=typeof window!=="undefined"?window.innerHeight:700;
           let left=(pad.x||vw/2)-PADW/2;
           left=Math.max(M,Math.min(left,vw-PADW-M));
           let top=(pad.y||vh/2)+8;                    // sous la case par défaut
-          if(top+PADH>vh-M) top=Math.max(M,(pad.y||vh/2)-PADH-60); // sinon au-dessus
+          if(top+PADH>vh-M) top=(pad.y||vh/2)-PADH-60; // sinon au-dessus de la case
+          // et dans tous les cas on le garde ENTIÈREMENT dans l'écran
+          top=Math.max(M,Math.min(top,vh-PADH-M));
           return (<>
             <div onClick={()=>setPad(null)} style={{position:"fixed",inset:0,zIndex:40}}/>
             <div style={{position:"fixed",left,top,width:PADW,zIndex:41,
@@ -3695,9 +3703,8 @@ function SubGame({sg,course,mode,playerById,setScore,validateHole,done}){
                   border:`1.5px solid ${T.line}`,background:"transparent",color:T.dim,
                   fontSize:12,fontWeight:800,cursor:"pointer"}}>✕</button>
               </div>
-              <div style={{fontSize:10,color:T.dim,marginTop:8,textAlign:"center",lineHeight:1.4}}>
-                <b style={{color:T.gold}}>R</b> = ramassé, compte +{CROIX_NET}. Si tout le monde
-                est à la croix, celui qui a rentré la balle prend le trou.</div>
+              <div style={{fontSize:10,color:T.dim,marginTop:6,textAlign:"center"}}>
+                <b style={{color:T.gold}}>R</b> = ramassé (+{CROIX_NET})</div>
             </div>
           </>);
         })()}
